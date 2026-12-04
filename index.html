@@ -754,20 +754,10 @@ mark { background: rgba(201,168,76,0.18); color: var(--gold); border-radius: 1px
 
 #printSheet { display: none; }
 @media print {
-  body > *:not(#printSheet) { display: none !important; }
-  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
-  body::before, body::after { display: none !important; }
-  #printSheet { display: block !important; color: #000; background: #fff; font: 11pt/1.35 Georgia, serif; padding: 0; }
-  #printSheet h1 { font-size: 18pt; margin: 0 0 2pt; }
-  #printSheet h2 { font-size: 14pt; margin: 16pt 0 2pt; border-bottom: 2pt solid #000; page-break-after: avoid; }
-  #printSheet .pmeta { font-size: 9pt; color: #444; margin-bottom: 6pt; }
-  #printSheet table { width: 100%; border-collapse: collapse; margin-bottom: 6pt; }
-  #printSheet th { text-align: left; font-size: 9pt; border-bottom: 1.5pt solid #000; padding: 3pt 4pt; }
-  #printSheet td { padding: 5pt 4pt; border-bottom: .5pt solid #999; vertical-align: top; font-size: 10pt; }
-  #printSheet tr { page-break-inside: avoid; }
-  #printSheet .pl { font-weight: bold; font-size: 12pt; white-space: nowrap; }
-  #printSheet .pn { font-size: 8.5pt; color: #555; }
-  #printSheet .pbid { width: 90pt; border-left: .5pt solid #999; }
+  body.printbids > *:not(#printSheet) { display: none !important; }
+  body.printbids, body.printbids html { background: #fff !important; height: auto !important; overflow: visible !important; }
+  html:has(body.printbids) { height: auto !important; overflow: visible !important; }
+  body.printbids #printSheet { display: block !important; }
   @page { margin: 14mm; }
 }
 
@@ -797,6 +787,9 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
 .bv-auc { padding: 18px 24px 6px; font-size: 14px; color: var(--gold); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
 .bv-auc .sub { font-size: 10px; color: var(--text-muted); letter-spacing: .1em; text-transform: uppercase; }
 .bv-empty { padding: 60px 24px; text-align: center; color: var(--text-muted); font-size: 13px; line-height: 1.8; }
+.bv-head td { background: rgba(201,168,76,0.08); border-top: 1px solid var(--gold-dim); color: var(--gold); font-size: 13px; padding: 8px 14px; }
+.bv-head span { color: var(--text-muted); font-size: 11px; }
+.rtable tr.child td.td-lot { padding-left: 26px; }
 .btn-rm { background: none; border: 1px solid var(--border2); color: var(--text-muted); width: 24px; height: 24px; cursor: pointer; }
 .btn-rm:hover { color: #d66; border-color: #d66; }
 .sum-bar { flex-shrink: 0; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 9px 24px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-dim); }
@@ -912,6 +905,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
         <div class="bid-top">
           <div class="bid-advice"><b>Best way to use this list:</b> press <b>Print</b> and work from the printed sheet beside the auction website. Please make sure each auction's lot list on the website is sorted by lot number, lowest to highest. This makes every lot easier to find, so you can add it to your watch list or bid on it straight away.</div>
           <div class="bid-acts"><span id="bidCount"></span>
+            <label class="gchk"><input type="checkbox" id="bidGroup" checked onchange="bidGrouped = this.checked; renderBids()"> Group same wine</label>
             <button class="btn-bid primary" onclick="printBids()">🖨 Print</button>
             <button class="btn-bid" onclick="csvBids()">⇩ CSV</button>
             <button class="btn-bid danger" onclick="clearBids()">✕ Clear all</button></div>
@@ -960,7 +954,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     <div class="help-section" id="ht-help">
       <div class="hs-title">How it works</div>
       <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
-      <div class="hs-p" style="opacity:.6">Version 2026-12-03 bidview-v3</div>
+      <div class="hs-p" style="opacity:.6">Version 2026-12-04 print-v4</div>
       <div class="hs-title">Important: choose the same auctions on the website</div>
       <div class="hs-p">For every catalogue you download and add here, you must also select that same auction in the auction website's own auction filter. Lot numbers restart in each auction, so a list copied from this page only matches the lots on the website when that auction is the one selected there.</div>
       <div class="hs-title">Searching</div>
@@ -1438,11 +1432,12 @@ function renderBids() {
   el.innerHTML = d.map(({a, ls}) => `
     <div class="bv-auc"><span>${esc(a.name)}</span><span class="sub">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.closes ? ' · closes ' + esc(a.closes) : ''}</span></div>
     <table class="rtable"><thead><tr><th style="width:34px"></th><th>Lot #</th><th>Wine</th><th>Vintage</th><th>Qty</th><th>Size</th><th>Price guide</th></tr></thead><tbody>
-    ${ls.map(l => `<tr><td class="td-sel"><button class="btn-rm" data-rm="${esc(l.key)}" title="Remove from the bid list">✕</button></td>
+    ${bidBlocks(a, ls).map(bl => (bl.head ? `<tr class="bv-head"><td></td><td colspan="6">▾ ${esc(bl.head.name)}${bl.head.region ? ', ' + esc(bl.head.region) : ''} <span>· ${esc(bl.head.format)} · ${bl.head.n} of ${bl.head.total} lots in your list</span></td></tr>` : '') +
+      bl.lots.map(l => `<tr class="${bl.head ? 'child' : ''}"><td class="td-sel"><button class="btn-rm" data-rm="${esc(l.key)}" title="Remove from the bid list">✕</button></td>
       <td class="td-lot">${l.lot}</td>
-      <td class="td-name"><div class="wine-name">${esc(l.name)}</div>${l.region ? `<div class="wine-reg">${esc(l.region)}</div>` : ''}${l.notes ? `<div class="td-note">${esc(l.notes)}</div>` : ''}</td>
+      <td class="td-name">${bl.head ? '' : `<div class="wine-name">${esc(l.name)}</div>${l.region ? `<div class="wine-reg">${esc(l.region)}</div>` : ''}`}${l.notes ? `<div class="td-note">${esc(l.notes)}</div>` : ''}</td>
       <td class="td-vint">${esc(l.vintage || 'NV')}</td><td class="td-qty">${l.qty}</td><td class="td-fmt">${esc(l.format)}</td>
-      <td class="td-price">${l.price ? `<div class="price-val">${esc(l.price)}</div>` : '—'}</td></tr>`).join('')}
+      <td class="td-price">${l.price ? `<div class="price-val">${esc(l.price)}</div>` : '—'}</td></tr>`).join('')).join('')}
     </tbody></table>`).join('');
 }
 document.getElementById('bidView').addEventListener('click', e => {
@@ -1483,6 +1478,7 @@ document.getElementById('tbody').addEventListener('click', e => {
   }
 });
 
+let bidGrouped = true;
 function bidData() {
   const out = [];
   AUCS.forEach(a => {
@@ -1491,34 +1487,53 @@ function bidData() {
   });
   return out;
 }
+// Groups the chosen lots of one auction by wine (name + size). Only chosen lots are listed; a wine with 2+ chosen lots gets a heading.
+function bidBlocks(a, ls) {
+  if (!bidGrouped) return ls.map(l => ({head: null, lots: [l]}));
+  const m = new Map();
+  ls.forEach(l => { const k = l.name + '|' + l.format; if (!m.has(k)) m.set(k, []); m.get(k).push(l); });
+  const blocks = [];
+  m.forEach(arr => {
+    if (arr.length === 1) blocks.push({head: null, lots: arr});
+    else blocks.push({head: {name: arr[0].name, region: arr[0].region, format: arr[0].format, n: arr.length, total: a.lots.filter(x => x.name === arr[0].name && x.format === arr[0].format).length}, lots: arr});
+  });
+  return blocks.sort((x, y) => x.lots[0].lot - y.lots[0].lot);
+}
+const SHEET_CSS = `.sheet{color:#000;background:#fff;font:11pt/1.35 Georgia,serif}
+  .sheet h1{font-size:18pt;margin:0 0 2pt}.sheet h2{font-size:14pt;margin:16pt 0 2pt;border-bottom:2pt solid #000;break-after:avoid;page-break-after:avoid}
+  .sheet .pmeta{font-size:9pt;color:#444;margin-bottom:6pt}.sheet .padv{font-size:9.5pt;margin:0 0 8pt}
+  .sheet .prow{display:grid;grid-template-columns:34pt 1fr 40pt 26pt 46pt 84pt 84pt;column-gap:6pt;padding:4pt 0;border-bottom:.5pt solid #999;break-inside:avoid;page-break-inside:avoid;font-size:10pt}
+  .sheet .phead{font-size:8.5pt;font-weight:bold;border-bottom:1.5pt solid #000;padding:3pt 0}
+  .sheet .pgrp{font-weight:bold;font-size:10pt;background:#eee;padding:4pt 4pt;margin-top:6pt;border-bottom:.5pt solid #999;break-after:avoid;page-break-after:avoid}
+  .sheet .pgrp span{font-weight:normal;font-size:9pt;color:#444}
+  .sheet .pl{font-weight:bold;font-size:12pt}.sheet .pn{font-size:8.5pt;color:#555}.sheet .pbid{border-left:.5pt solid #999;padding-left:4pt}
+  .sheet .pk .prow:not(.phead){padding-left:0}.sheet .pk.in .prow:not(.phead){padding-left:0}`;
+function sheetBody(d) {
+  const today = new Date().toLocaleDateString('en-AU', {day:'numeric', month:'long', year:'numeric'});
+  const row = (l, inGrp) => `<div class="prow"><div class="pl">${l.lot}</div><div>${inGrp ? '' : `<b>${esc(l.name)}</b>${l.region ? ', ' + esc(l.region) : ''}`}${l.notes ? `<div class="pn">${esc(l.notes)}</div>` : ''}</div><div>${esc(l.vintage || 'NV')}</div><div>${l.qty}</div><div>${esc(l.format)}</div><div>${esc(l.price || '')}${l.nogst ? ' #' : ''}</div><div class="pbid"></div></div>`;
+  return `<div class="sheet"><h1>Bid list</h1><div class="pmeta">Prepared ${today}. Guide prices are the catalogue's, not current bids.</div>
+    <div class="padv"><b>Please make sure the auction's lot list on the website is sorted by lot number, lowest to highest. This makes each lot easier to find, so you can add it to your watch list or bid on it straight away.</b></div>` +
+    d.map(({a, ls}) => `<h2>${esc(a.name)}</h2>
+      <div class="pmeta">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.closes ? ' · Closes ' + esc(a.closes) : ''}${a.premium ? " · Buyer's premium " + esc(a.premium) : ''}</div>
+      <div class="prow phead"><div>Lot</div><div>Wine</div><div>Vintage</div><div>Qty</div><div>Size</div><div>Price guide</div><div class="pbid">My max bid</div></div>` +
+      bidBlocks(a, ls).map(bl => (bl.head ? `<div class="pgrp">${esc(bl.head.name)}${bl.head.region ? ', ' + esc(bl.head.region) : ''} <span>· ${esc(bl.head.format)} · ${bl.head.n} of ${bl.head.total} lots in your list</span></div>` : '') + bl.lots.map(l => row(l, !!bl.head)).join('')).join('') +
+      `<div class="pmeta" style="margin-top:6pt">Lot numbers: ${ls.map(l => l.lot).join(', ')}</div>`).join('') + '</div>';
+}
 function printBids() {
   const d = bidData();
   if (!d.length) { alert('The bid list is empty. Click + beside a lot first.'); return; }
-  const today = new Date().toLocaleDateString('en-AU', {day:'numeric', month:'long', year:'numeric'});
-  const body = `<h1>Bid list</h1><div class="pmeta">Prepared ${today}. Guide prices are the catalogue's, not current bids.</div><div class="pmeta"><b>Please make sure the auction\'s lot list on the website is sorted by lot number, lowest to highest. This makes each lot easier to find, so you can add it to your watch list or bid on it straight away.</b></div>` + d.map(({a, ls}) => `
-    <h2>${esc(a.name)}</h2>
-    <div class="pmeta">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.closes ? ' · Closes ' + esc(a.closes) : ''}${a.premium ? " · Buyer's premium " + esc(a.premium) : ''}</div>
-    <table><thead><tr><th>Lot</th><th>Wine</th><th>Vintage</th><th>Qty</th><th>Size</th><th>Price guide</th><th class="pbid">My max bid</th></tr></thead><tbody>
-    ${ls.map(l => `<tr><td class="pl">${l.lot}</td><td><b>${esc(l.name)}</b>${l.region ? ', ' + esc(l.region) : ''}${l.notes ? `<div class="pn">${esc(l.notes)}</div>` : ''}</td><td>${esc(l.vintage || 'NV')}</td><td>${l.qty}</td><td>${esc(l.format)}</td><td>${esc(l.price || '')}${l.nogst ? ' #' : ''}</td><td class="pbid"></td></tr>`).join('')}
-    </tbody></table>
-    <div class="pmeta">Lot numbers: ${ls.map(l => l.lot).join(', ')}</div>`).join('');
-  const css = `@page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;color:#000;background:#fff;font:11pt/1.35 Georgia,serif}
-    h1{font-size:18pt;margin:0 0 2pt}h2{font-size:14pt;margin:16pt 0 2pt;border-bottom:2pt solid #000;page-break-after:avoid}
-    .pmeta{font-size:9pt;color:#444;margin-bottom:6pt}table{width:100%;border-collapse:collapse;margin-bottom:6pt}
-    thead{display:table-header-group}th{text-align:left;font-size:9pt;border-bottom:1.5pt solid #000;padding:3pt 4pt}
-    td{padding:5pt 4pt;border-bottom:.5pt solid #999;vertical-align:top;font-size:10pt}tr{page-break-inside:avoid}
-    .pl{font-weight:bold;font-size:12pt;white-space:nowrap}.pn{font-size:8.5pt;color:#555}.pbid{width:90pt;border-left:.5pt solid #999}`;
-  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bid list</title><style>' + css + '</style></head><body>' + body + '</body></html>';
+  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Bid list</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{margin:0;padding:0}' +
+    '.bar{position:sticky;top:0;background:#222;color:#fff;font:13px system-ui,sans-serif;padding:10px 16px;display:flex;gap:14px;align-items:center}.bar button{font:inherit;padding:6px 16px;cursor:pointer}' +
+    '.page{padding:16px 22px}@media print{.bar{display:none}.page{padding:0}}' + SHEET_CSS + '</style></head><body>' +
+    '<div class="bar"><button onclick="window.print()">🖨 Print</button><span>Check the preview shows every page, then print or save as PDF.</span></div><div class="page">' + sheetBody(d) + '</div></body></html>';
   const w = window.open('', '_blank');
-  if (w) {
-    w.document.open(); w.document.write(html); w.document.close();
-    const go = () => { try { w.focus(); w.print(); } catch (e) {} };
-    if (w.document.readyState === 'complete') setTimeout(go, 300); else w.addEventListener('load', () => setTimeout(go, 300));
-  } else {
-    // pop-up blocked: print from this page instead
-    document.getElementById('printSheet').innerHTML = body; window.print();
-  }
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+  else { document.getElementById('printSheet').innerHTML = sheetBody(d); document.body.classList.add('printbids'); window.print(); setTimeout(() => document.body.classList.remove('printbids'), 500); }
 }
+// Browser's own Print (Cmd+P) while the bid list is showing prints the bid list sheet
+window.addEventListener('beforeprint', () => { if (bidsOn && selKeys.size) { document.getElementById('printSheet').innerHTML = sheetBody(bidData()); document.body.classList.add('printbids'); } });
+window.addEventListener('afterprint', () => document.body.classList.remove('printbids'));
+(function () { const st = document.createElement('style'); st.textContent = '@media print{' + SHEET_CSS + '}'; document.head.appendChild(st); })();
 function csvBids() {
   const d = bidData();
   if (!d.length) { alert('The bid list is empty. Click + beside a lot first.'); return; }
