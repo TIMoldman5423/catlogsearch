@@ -8,10 +8,26 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const TERMS_VERSION = '2026-12-03';
+const readOpt = f => { try { return fs.readFileSync(path.join(__dirname, f), 'utf8').trim(); } catch (e) { return ''; } };
+const CUSTOM_TERMS = readOpt('terms.html');      // optional: replaces the default terms list (HTML <ol>)
+const TERMS_INTRO = readOpt('terms-intro.txt');  // optional: replaces the sentence above the terms
+const INVITE_TAIL = readOpt('invite.txt');       // optional: replaces the closing paragraphs of the invitation email
+const TERMS_VERSION = CUSTOM_TERMS ? require('crypto').createHash('sha1').update(CUSTOM_TERMS + TERMS_INTRO).digest('hex').slice(0, 10) : '2026-12-03';
+const SCHEMA = (process.env.DB_SCHEMA || 'public').trim();
+if (!/^[a-z_][a-z0-9_]*$/.test(SCHEMA)) throw new Error('DB_SCHEMA must be lower-case letters, digits and underscores');
 const APP_VERSION = '1.0.0';
 const NAME = process.env.APP_NAME || 'Wine Auction Search';
 const PROD = process.env.NODE_ENV === 'production';
+
+// What app file is this deployment serving? Printed in the deploy log and shown on the admin page.
+function appInfo() {
+  try {
+    const t = fs.readFileSync(path.join(__dirname, 'app', 'index.html'), 'utf8');
+    const m = t.match(/Version ([^<"]{3,60})</);
+    return {version: m ? m[1].trim() : '(no version line in file)', bytes: Buffer.byteLength(t), sha: require('crypto').createHash('sha1').update(t).digest('hex').slice(0, 8)};
+  } catch (e) { return {version: '(app/index.html not found)', bytes: 0, sha: '-'}; }
+}
+const STARTED = new Date();
 
 function makeApp(pool) {
   const app = express();
@@ -105,14 +121,14 @@ function makeApp(pool) {
   });
 
   // ── terms ───────────────────────────────────────────────────────────────────
-  const termsHtml = `<ol>
+  const termsHtml = CUSTOM_TERMS || `<ol>
     <li>I have my own account with the auction house and I download each catalogue myself from my own account.</li>
     <li>This tool does not connect to, copy from or collect anything from the auction house's website. It only reads the catalogue file I give it, on my own computer.</li>
     <li>Catalogue contents stay in my browser. They are not sent to this service and are not stored on it.</li>
     <li>I will use the catalogues for my own bidding decisions only and will not share, republish or sell catalogue contents or any list made from them.</li>
     <li>This tool is independent. It is not affiliated with, endorsed by or connected to any auction house. Guide prices are the catalogue's, not current bids, and I check everything on the auction house's own site before bidding.</li>
     <li>I accept that access can be withdrawn at any time, and that this service records my sign-ins and how many lots each catalogue I load contains, but not the lots themselves.</li></ol>`;
-  app.get('/terms', needLogin, (req, res) => res.send(page('Terms of use', `<h1>Terms of use</h1><div class="sub">Please read and accept</div><p>This tool works with catalogues from an auction house that has strict rules about the use of its content. These terms are here so that we respect all of them. You cannot continue until you accept.</p><div class="terms">${termsHtml}</div>
+  app.get('/terms', needLogin, (req, res) => res.send(page('Terms of use', `<h1>Terms of use</h1><div class="sub">Please read and accept</div><p>${esc(TERMS_INTRO || 'This tool works with catalogues from an auction house that has strict rules about the use of its content. These terms are here so that we respect all of them. You cannot continue until you accept.')}</p><div class="terms">${termsHtml}</div>
     <form method="post" action="/terms"><label style="text-transform:none;letter-spacing:0;font-size:14px;color:#e8e2d4"><input type="checkbox" name="agree" value="1" required> I have read and accept these terms</label><button>Continue</button></form>`)));
   app.post('/terms', sameOrigin, needLogin, async (req, res) => {
     if (req.body.agree !== '1') return res.redirect('/terms');
@@ -161,6 +177,7 @@ function makeApp(pool) {
       ${users.map(u => `<tr><td>${esc(u.email)}</td><td>${u.role}</td><td>${statusOf(u)}</td><td>${u.terms_at ? fmt(u.terms_at) : '—'}</td><td>${fmt(u.last_login)}</td><td>${u.loads}</td><td>
         ${u.id === req.user.id ? '' : `<form class="inl" method="post" action="/admin/status"><input type="hidden" name="id" value="${u.id}"><input type="hidden" name="to" value="${u.status === 'active' ? 'disabled' : 'active'}"><button class="sec">${u.status === 'active' ? 'Disable' : 'Enable'}</button></form>
         <form class="inl" method="post" action="/admin/invite"><input type="hidden" name="email" value="${esc(u.email)}"><button class="sec">New link</button></form>`}</td></tr>`).join('')}</table>
+      <h2>Deployment</h2><p class="muted">App file: <b>${esc(appInfo().version)}</b> · ${appInfo().bytes.toLocaleString()} bytes · fingerprint ${esc(appInfo().sha)} · server started ${fmt(STARTED)} · terms ${esc(TERMS_VERSION)}</p>
       <h2>Recent activity</h2><table><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr>
       ${ev.map(e => `<tr><td>${fmt(e.at)}</td><td>${esc(e.email || '—')}</td><td>${esc(e.kind)}</td><td>${esc(typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail))}</td></tr>`).join('')}</table>`, true));
   });
@@ -176,7 +193,7 @@ function makeApp(pool) {
     const base = process.env.PUBLIC_URL || (req.protocol + '://' + req.get('host'));
     const url = base + '/invite/' + tok;
     const subject = `Your invitation to ${NAME}`;
-    const mail = `Hello,\n\nYou are invited to use ${NAME}.\n\n1. Open this link and choose a password (10 characters or more). The link works once and expires in 7 days:\n${url}\n\n2. Then sign in at ${base} with this email address and your password.\n\nThe first time you sign in you will be asked to read and accept our terms of use. This tool works with catalogues from an auction house that has strict rules about the use of its content, and we want to make sure we respect all of them. Please read the terms carefully; you cannot use the tool until you accept them.\n\nYou will need to download your own catalogues from the auction house and drag them onto the page. Nothing from the catalogues is sent to or stored on the server.\n`;
+    const mail = `Hello,\n\nYou are invited to use ${NAME}.\n\n1. Open this link and choose a password (10 characters or more). The link works once and expires in 7 days:\n${url}\n\n2. Then sign in at ${base} with this email address and your password.\n\n${INVITE_TAIL || `The first time you sign in you will be asked to read and accept our terms of use. This tool works with catalogues from an auction house that has strict rules about the use of its content, and we want to make sure we respect all of them. Please read the terms carefully; you cannot use the tool until you accept them.\n\nYou will need to download your own catalogues from the auction house and drag them onto the page. Nothing from the catalogues is sent to or stored on the server.`}\n`;
     req.session.flash = `Invitation created for ${esc(email)}. <a class="btn" style="margin:8px 0" href="mailto:${esc(encodeURIComponent(email))}?subject=${esc(encodeURIComponent(subject))}&body=${esc(encodeURIComponent(mail))}">Email the invitation</a><br>Or copy the link (shown once): ${esc(url)}`;
     res.redirect('/admin');
   });
@@ -194,6 +211,10 @@ function makeApp(pool) {
 }
 
 async function migrate(pool) {
+  if (SCHEMA !== 'public') {
+    // the pool is created with search_path set to this schema (see below), so two apps can share one database
+    await pool.query(`create schema if not exists "${SCHEMA}"`);
+  }
   await pool.query(`create table if not exists users (
     id serial primary key, email text unique not null, pw_hash text, role text not null default 'user', status text not null default 'active',
     invite_hash text, invite_expires timestamptz, terms_version text, terms_at timestamptz, last_login timestamptz, created_at timestamptz not null default now())`);
@@ -214,6 +235,6 @@ module.exports = {makeApp, migrate};
 
 if (require.main === module) {
   const {Pool} = require('pg');
-  const pool = new Pool({connectionString: process.env.DATABASE_URL, ssl: /railway\.internal|localhost/.test(process.env.DATABASE_URL || '') ? false : {rejectUnauthorized: false}});
-  migrate(pool).then(() => makeApp(pool).listen(process.env.PORT || 3000, () => console.log('listening'))).catch(e => { console.error(e); process.exit(1); });
+  const pool = new Pool({connectionString: process.env.DATABASE_URL, options: SCHEMA !== 'public' ? `-c search_path=${SCHEMA},public` : undefined, ssl: /railway\.internal|localhost/.test(process.env.DATABASE_URL || '') ? false : {rejectUnauthorized: false}});
+  migrate(pool).then(() => makeApp(pool).listen(process.env.PORT || 3000, () => { const i = appInfo(); console.log(`[deploy] app/index.html version="${i.version}" bytes=${i.bytes} fingerprint=${i.sha} schema=${SCHEMA} started=${STARTED.toISOString()}`); console.log('listening'); })).catch(e => { console.error(e); process.exit(1); });
 }
