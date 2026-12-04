@@ -786,6 +786,19 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
 #sumWrap { display: none; flex: 1; min-height: 0; flex-direction: column; }
 #searchUI.summary #sumWrap { display: flex; }
 #searchUI.summary #tableWrap { display: none; }
+#bidWrap { display: none; flex: 1; flex-direction: column; overflow-y: auto; }
+#searchUI.bids #bidWrap { display: flex; }
+#searchUI.bids #tableWrap, #searchUI.bids #sumWrap, #searchUI.bids .filter-bar { display: none; }
+.bid-top { padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface2); display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.bid-advice { flex: 1 1 420px; font-size: 12px; line-height: 1.6; color: var(--text-dim); }
+.bid-advice b { color: var(--gold); font-weight: 500; }
+.bid-acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#bidCount { font-size: 11px; color: var(--text-muted); margin-right: 6px; }
+.bv-auc { padding: 18px 24px 6px; font-size: 14px; color: var(--gold); display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.bv-auc .sub { font-size: 10px; color: var(--text-muted); letter-spacing: .1em; text-transform: uppercase; }
+.bv-empty { padding: 60px 24px; text-align: center; color: var(--text-muted); font-size: 13px; line-height: 1.8; }
+.btn-rm { background: none; border: 1px solid var(--border2); color: var(--text-muted); width: 24px; height: 24px; cursor: pointer; }
+.btn-rm:hover { color: #d66; border-color: #d66; }
 .sum-bar { flex-shrink: 0; display: flex; align-items: center; gap: 20px; flex-wrap: wrap; padding: 9px 24px; border-bottom: 1px solid var(--border); font-size: 11px; color: var(--text-dim); }
 .sum-bar label { cursor: pointer; display: flex; gap: 6px; align-items: center; }
 .sum-scroll { flex: 1; overflow: auto; }
@@ -793,7 +806,6 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
 #sumWrap .rtable .num { text-align: right; white-space: nowrap; }
 #sumBody tr { cursor: pointer; }
 /* ── BID GROUPS, CATALOGUES, TOAST ───────────────────────────────────────── */
-#bidGroups { display: flex; gap: 14px; flex-wrap: wrap; flex: 1; align-items: center; }
 .bgrp { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border); padding: 4px 6px 4px 10px; background: var(--bg); }
 .bname { font-size: 10px; color: var(--text-muted); letter-spacing: 0.08em; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .blots { color: var(--gold); font-size: 12px; max-width: 420px; overflow-x: auto; white-space: nowrap; }
@@ -872,15 +884,6 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
         <button class="btn-bidlist" id="btnBidList" onclick="toggleBidBar()">☰ Bid List</button>
       </div>
 
-      <div id="bidBar">
-        <div class="bid-label">Bid list</div>
-        <div id="bidGroups"></div>
-        <button class="btn-bid" onclick="printBids()">🖨 Print</button>
-        <button class="btn-bid" onclick="csvBids()">⇩ CSV</button>
-        <button class="btn-bid danger" onclick="clearBids()">✕ Clear</button>
-        <div class="bid-selcount" id="bidCount"></div>
-      </div>
-
       <div id="sumWrap">
         <div class="sum-bar">
           <span id="sumInfo"></span>
@@ -903,6 +906,17 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
           </table>
           <div class="no-results" id="sumNone" style="display:none">No wine has more than one lot with these filters</div>
         </div>
+      </div>
+
+      <div id="bidWrap">
+        <div class="bid-top">
+          <div class="bid-advice"><b>Best way to use this list:</b> press <b>Print</b> and work from the printed sheet beside the auction website. Please make sure each auction's lot list on the website is sorted by lot number, lowest to highest. This makes every lot easier to find, so you can add it to your watch list or bid on it straight away.</div>
+          <div class="bid-acts"><span id="bidCount"></span>
+            <button class="btn-bid primary" onclick="printBids()">🖨 Print</button>
+            <button class="btn-bid" onclick="csvBids()">⇩ CSV</button>
+            <button class="btn-bid danger" onclick="clearBids()">✕ Clear all</button></div>
+        </div>
+        <div id="bidView"></div>
       </div>
 
       <div id="tableWrap">
@@ -946,7 +960,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     <div class="help-section" id="ht-help">
       <div class="hs-title">How it works</div>
       <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
-      <div class="hs-p" style="opacity:.6">Version 2026-12-03 print-v2</div>
+      <div class="hs-p" style="opacity:.6">Version 2026-12-03 bidview-v3</div>
       <div class="hs-title">Important: choose the same auctions on the website</div>
       <div class="hs-p">For every catalogue you download and add here, you must also select that same auction in the auction website's own auction filter. Lot numbers restart in each auction, so a list copied from this page only matches the lots on the website when that auction is the one selected there.</div>
       <div class="hs-title">Searching</div>
@@ -960,9 +974,10 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     </div>
     <div class="help-section" id="ht-bid">
       <div class="hs-title">Building a bid list</div>
-      <div class="hs-p">Click <code>+</code> beside a lot. Lots are grouped by auction, because lot numbers start again in each one. Press <strong>Copy</strong> beside an auction to copy its lot numbers, separated by commas, and the group is then cleared.</div>
-      <div class="hs-p"><strong>Please make sure the auction's lot list on the website is sorted by lot number, lowest to highest. This makes each lot easier to find, so you can add it to your watch list or bid on it straight away.</strong></div>
-      <div class="hs-p">Before you paste, make sure that auction is selected in the website's auction filter. Paste each auction's list only into that auction.</div>
+      <div class="hs-p">Click <code>+</code> beside a lot to add it. On a grouped wine, <code>+</code> adds all of its lots. The <strong>Bid List</strong> button shows the count. Press it to see your list in place of the wines, and press <strong>Back to wines</strong> to return to your search exactly as you left it.</div>
+      <div class="hs-p">In the bid list, lots are listed by auction and in lot-number order, because lot numbers start again in each auction. Use <strong>✕</strong> to remove a lot.</div>
+      <div class="hs-p"><strong>The easiest way to work:</strong> press <strong>Print</strong> and use the printed sheet beside the auction website. Please make sure each auction's lot list on the website is sorted by lot number, lowest to highest. This makes each lot easier to find, so you can add it to your watch list or bid on it straight away.</div>
+      <div class="hs-p">For every catalogue you load here, select that same auction in the website's own auction filter. <strong>CSV</strong> gives you the same list for Excel.</div>
     </div>
   </div>
 </div>
@@ -1406,22 +1421,34 @@ function showWine(i) {
 
 // ══ BID LIST ═════════════════════════════════════════════════════════════════
 const selKeys = new Set();
-let bidBarOn = false;
+let bidsOn = false;
 function toggleBidBar() {
-  bidBarOn = !bidBarOn;
-  document.getElementById('bidBar').classList.toggle('on', bidBarOn);
-  document.getElementById('btnBidList').classList.toggle('on', bidBarOn);
+  bidsOn = !bidsOn;
+  document.getElementById('searchUI').classList.toggle('bids', bidsOn);
+  renderBids();
 }
 function renderBids() {
-  const g = {};
-  selKeys.forEach(k => { const [c, l] = k.split('|'); (g[c] = g[c] || []).push(+l); });
-  document.getElementById('bidGroups').innerHTML = Object.keys(g).map(c => {
-    const a = AUCS.find(x => x.code === c);
-    return `<div class="bgrp"><span class="bname">${esc(a ? a.name : c)}</span><span class="blots">${g[c].sort((x, y) => x - y).join(',')}</span><button class="btn-bid primary" data-copy="${esc(c)}">⎘ Copy</button></div>`;
-  }).join('');
-  const n = selKeys.size;
-  document.getElementById('bidCount').textContent = n ? `${n} lot${n > 1 ? 's' : ''} selected` : '';
+  const n = selKeys.size, btn = document.getElementById('btnBidList');
+  btn.classList.toggle('on', bidsOn);
+  btn.textContent = bidsOn ? '← Back to wines' : '☰ Bid List' + (n ? ` (${n})` : '');
+  document.getElementById('bidCount').textContent = n ? `${n} lot${n > 1 ? 's' : ''}` : '';
+  if (!bidsOn) return;
+  const d = bidData(), el = document.getElementById('bidView');
+  if (!d.length) { el.innerHTML = '<div class="bv-empty">Your bid list is empty.<br>Press <b>← Back to wines</b>, then click <b>+</b> beside the lots you want.</div>'; return; }
+  el.innerHTML = d.map(({a, ls}) => `
+    <div class="bv-auc"><span>${esc(a.name)}</span><span class="sub">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.closes ? ' · closes ' + esc(a.closes) : ''}</span></div>
+    <table class="rtable"><thead><tr><th style="width:34px"></th><th>Lot #</th><th>Wine</th><th>Vintage</th><th>Qty</th><th>Size</th><th>Price guide</th></tr></thead><tbody>
+    ${ls.map(l => `<tr><td class="td-sel"><button class="btn-rm" data-rm="${esc(l.key)}" title="Remove from the bid list">✕</button></td>
+      <td class="td-lot">${l.lot}</td>
+      <td class="td-name"><div class="wine-name">${esc(l.name)}</div>${l.region ? `<div class="wine-reg">${esc(l.region)}</div>` : ''}${l.notes ? `<div class="td-note">${esc(l.notes)}</div>` : ''}</td>
+      <td class="td-vint">${esc(l.vintage || 'NV')}</td><td class="td-qty">${l.qty}</td><td class="td-fmt">${esc(l.format)}</td>
+      <td class="td-price">${l.price ? `<div class="price-val">${esc(l.price)}</div>` : '—'}</td></tr>`).join('')}
+    </tbody></table>`).join('');
 }
+document.getElementById('bidView').addEventListener('click', e => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  selKeys.delete(b.dataset.rm); syncRows(); renderBids();
+});
 function syncRows() {
   document.querySelectorAll('.btn-sel-row').forEach(b => {
     const on = selKeys.has(b.dataset.k);
@@ -1438,13 +1465,12 @@ document.getElementById('tbody').addEventListener('click', e => {
   if (gb) {
     const g = curGroups[+gb.dataset.gi], all = g.lots.every(l => selKeys.has(l.key));
     g.lots.forEach(l => all ? selKeys.delete(l.key) : selKeys.add(l.key));
-    if (!all && !bidBarOn) toggleBidBar();
     syncRows(); renderBids(); return;
   }
   const b = e.target.closest('.btn-sel-row');
   if (b) {
     const k = b.dataset.k;
-    if (selKeys.has(k)) selKeys.delete(k); else { selKeys.add(k); if (!bidBarOn) toggleBidBar(); }
+    if (selKeys.has(k)) selKeys.delete(k); else selKeys.add(k);
     syncRows(); renderBids(); return;
   }
   const tr = e.target.closest('tr.grp');
@@ -1504,17 +1530,6 @@ function csvBids() {
   el.href = u; el.download = 'bid-list.csv'; document.body.appendChild(el); el.click(); el.remove();
   setTimeout(() => URL.revokeObjectURL(u), 2000);
 }
-document.getElementById('bidGroups').addEventListener('click', e => {
-  const b = e.target.closest('[data-copy]'); if (!b) return;
-  const c = b.dataset.copy, keys = [...selKeys].filter(k => k.split('|')[0] === c);
-  const val = keys.map(k => +k.split('|')[1]).sort((x, y) => x - y).join(',');
-  navigator.clipboard.writeText(val).catch(() => {
-    const ta = document.createElement('textarea'); ta.value = val; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta);
-  });
-  b.classList.add('flash'); b.textContent = '✓ Copied';
-  setTimeout(() => { keys.forEach(k => selKeys.delete(k)); syncRows(); renderBids(); }, 900);
-});
-
 // ══ PANEL, DROP, START ═══════════════════════════════════════════════════════
 const TITLES = {cats: 'Catalogues', help: 'How it works', bid: 'Bid list'};
 function showTab(n) {
