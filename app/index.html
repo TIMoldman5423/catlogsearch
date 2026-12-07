@@ -822,7 +822,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
       <button class="btn-clr" id="btnCats" style="display:none" onclick="openPanel('cats')">Catalogues</button>
       <button class="btn-clr" onclick="openPanel('help')">? Help</button>
       <form id="signOut" method="post" action="/logout" style="display:none;margin:0"><button class="btn-clr" title="">Sign out</button></form>
-      <input type="file" id="pdfInput" accept=".pdf,application/pdf" multiple style="display:none">
+      <input type="file" id="pdfInput" accept=".pdf,application/pdf,.mwdata" multiple style="display:none">
       <div class="db-status"><div class="db-dot" id="dbDot"></div><span id="dbStatusText">No catalogue loaded</span></div>
     </div>
   </div>
@@ -832,9 +832,9 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     <!-- Start screen: one sentence and a place to drop the PDF -->
     <div id="startScreen">
       <div class="drop-zone" id="dropZone">
-        <div class="start-text">To search an auction, first download its catalogue (PDF) from the auction website, then drag the file onto this page.</div>
+        <div class="start-text">To search an auction, first download its catalogue (PDF) from the auction website, then drag the file onto this page. A monthly MW data file (.mwdata) made by the MW search app can be dragged here too.</div>
         <div class="start-sub">or click here to choose the file</div>
-        <input type="file" class="drop-input" id="pdfInput2" accept=".pdf,application/pdf" multiple>
+        <input type="file" class="drop-input" id="pdfInput2" accept=".pdf,application/pdf,.mwdata" multiple>
       </div>
     </div>
 
@@ -953,8 +953,8 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     </div>
     <div class="help-section" id="ht-help">
       <div class="hs-title">How it works</div>
-      <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
-      <div class="hs-p" style="opacity:.6">Version 2026-12-07 print-v7</div>
+      <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. You can also add a monthly MW data file (.mwdata) made by the MW search app, and it is listed as another catalogue. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
+      <div class="hs-p" style="opacity:.6">Version 2026-12-07 print-v8</div>
       <div class="hs-title">Important: choose the same auctions on the website</div>
       <div class="hs-p">For every catalogue you download and add here, you must also select that same auction in the auction website's own auction filter. Lot numbers restart in each auction, so a list copied from this page only matches the lots on the website when that auction is the one selected there.</div>
       <div class="hs-title">Searching</div>
@@ -1166,12 +1166,35 @@ if (window.HOSTED) {
   document.getElementById('signOut').style.display = 'block';
   document.getElementById('signOut').firstElementChild.title = 'Signed in as ' + window.HOSTED.email;
 }
+const MW_COUNTRIES = ['Australia','New Zealand','France','Italy','Spain','Portugal','Germany','Austria','Switzerland','Hungary','Greece','USA','United States','Argentina','Chile','South Africa','England','Lebanon','Israel','Japan','Canada','Uruguay','Brazil','Slovenia','Croatia','Georgia','Romania','Bulgaria','Luxembourg'];
+function mwCloseText(iso) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?/.exec(iso || ''); if (!m) return '';
+  let t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).toLocaleDateString('en-AU', {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
+  if (m[4] != null && (+m[4] || +m[5])) { const h = +m[4]; t += ', ' + (h % 12 || 12) + ':' + m[5] + (h < 12 ? 'am' : 'pm'); }
+  return t;
+}
+// A monthly MW data file (.mwdata, made by the MW search app) becomes one more catalogue
+async function readMwData(file) {
+  const d = JSON.parse(await file.text());
+  if (!d || d.v !== 3 || !d.meta || !Array.isArray(d.lots) || !d.lots.length) throw new Error('this is not an MW data file.');
+  const s = x => (typeof x === 'string' ? x : x == null ? '' : String(x));
+  const lots = d.lots.map(l => {
+    const desc = s(l.region), mixed = /^Contains:/.test(desc);
+    const last = desc.split(',').pop().trim();
+    const country = mixed ? 'Mixed' : (MW_COUNTRIES.find(c => c.toLowerCase() === last.toLowerCase()) || 'Other');
+    const p = Number(l.price_num) || null;
+    return {lot: Number(l.lot), name: s(l.name).trim(), region: mixed ? '' : s(l.geo_region), geo: country, country, section: s(l.section) || 'Other',
+      vintage: s(l.vintage) || 'NV', qty: Number(l.qty) || 1, format: s(l.format) || 'Bottle', cls: '', price: s(l.price), lo: p, hi: p, mid: p,
+      notes: [mixed ? desc : '', s(l.conditions)].filter(Boolean).join('. '), nogst: false};
+  }).filter(l => Number.isFinite(l.lot)).sort((a, b) => a.lot - b.lot);
+  return {name: s(d.meta.name) || 'MW auction', code: 'MW-' + (s(d.meta.auctionId) || s(d.meta.name)), closes: mwCloseText(s(d.meta.closes)), premium: '', totals: lots.length, lots};
+}
 async function addFiles(files) {
-  const list = [...files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
-  if (!list.length) { toast('That is not a PDF file. Drag the catalogue PDF you downloaded.', true); return; }
+  const list = [...files].filter(f => /\.(pdf|mwdata)$/i.test(f.name) || f.type === 'application/pdf');
+  if (!list.length) { toast('That is not a catalogue file. Drag the catalogue PDF you downloaded, or an MW data file (.mwdata).', true); return; }
   for (const f of list) {
     try {
-      const a = await readPdf(f);
+      const a = /\.mwdata$/i.test(f.name) ? await readMwData(f) : await readPdf(f);
       if (!a.lots.length) throw new Error('no lots found. This does not look like an auction catalogue.');
       if (!a.code) a.code = f.name.replace(/\.pdf$/i, '');
       if (!a.name) a.name = a.code;
