@@ -954,7 +954,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     <div class="help-section" id="ht-help">
       <div class="hs-title">How it works</div>
       <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
-      <div class="hs-p" style="opacity:.6">Version 2026-12-07 print-v6</div>
+      <div class="hs-p" style="opacity:.6">Version 2026-12-07 print-v7</div>
       <div class="hs-title">Important: choose the same auctions on the website</div>
       <div class="hs-p">For every catalogue you download and add here, you must also select that same auction in the auction website's own auction filter. Lot numbers restart in each auction, so a list copied from this page only matches the lots on the website when that auction is the one selected there.</div>
       <div class="hs-title">Searching</div>
@@ -1519,7 +1519,7 @@ function sheetBody(d) {
   // Fixed pages with explicit breaks (Safari lays these out far more reliably than one long page). Heights are estimates in points.
   const items = [];
   d.forEach(({a, ls}) => {
-    items.push({h: 52, auc: a.name, html: `<h2>${esc(a.name)}</h2><div class="pmeta">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.closes ? ' · Closes ' + esc(a.closes) : ''}${a.premium ? " · Buyer's premium " + esc(a.premium) : ''}</div>`});
+    items.push({h: 52, auc: a.name, html: `<h2>${esc(a.name)}${a.closes ? ' · Closes ' + esc(a.closes) : ''}</h2><div class="pmeta">${esc(a.code)} · ${ls.length} lot${ls.length > 1 ? 's' : ''}${a.premium ? " · Buyer's premium " + esc(a.premium) : ''}</div>`});
     bidBlocks(a, ls).forEach(bl => {
       if (bl.head) items.push({h: 26, auc: a.name, html: `<div class="pgrp">${esc(bl.head.name)}${bl.head.region ? ', ' + esc(bl.head.region) : ''} <span>· ${esc(bl.head.format)} · ${bl.head.n} of ${bl.head.total} lots in your list</span></div>`});
       bl.lots.forEach(l => items.push({h: 24 + (l.notes ? 11 : 0) + (!bl.head && ((l.name || '').length + (l.region || '').length > 48) ? 13 : 0), auc: a.name, html: row(l, !!bl.head)}));
