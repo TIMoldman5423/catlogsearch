@@ -31,6 +31,8 @@ const STARTED = new Date();
 
 function makeApp(pool) {
   const app = express();
+  // Express 4 never answers when an async handler throws (the browser shows a blank page), so catch and report it
+  ['get', 'post'].forEach(m => { const orig = app[m].bind(app); app[m] = (path, ...hs) => orig(path, ...hs.map(h => (h.length > 3 || typeof h !== 'function') ? h : (req, res, next) => { try { const r = h(req, res, next); if (r && r.catch) r.catch(next); } catch (e) { next(e); } })); });
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.urlencoded({extended: false, limit: '20kb'}));
@@ -139,6 +141,12 @@ function makeApp(pool) {
 
   // ── the app ─────────────────────────────────────────────────────────────────
   const APP_FILE = path.join(__dirname, 'app', 'index.html');
+  // PDF.js worker served as a real same-origin file (Safari can refuse a worker built from a blob: address)
+  app.get('/pdf.worker.js', needLogin, (req, res) => {
+    const m = fs.readFileSync(APP_FILE, 'utf8').match(/<script id="pdfjs-worker" type="text\/plain">([\s\S]*?)<\/script>/);
+    if (!m) return res.status(404).end();
+    res.type('text/javascript').send(m[1]);
+  });
   app.get('/', needLogin, needTerms, (req, res) => {
     const inject = `<script>window.HOSTED=${JSON.stringify({email: req.user.email, version: APP_VERSION}).replace(/</g, '\\u003c')};</script>`;
     res.type('html').send(fs.readFileSync(APP_FILE, 'utf8').replace('</head>', inject + '</head>'));
@@ -206,7 +214,7 @@ function makeApp(pool) {
   });
 
   app.use((req, res) => res.status(404).send(page('Not found', '<h1>Not found</h1>')));
-  app.use((err, req, res, next) => { console.error(err); res.status(500).send(page('Error', '<h1>Something went wrong</h1>')); });
+  app.use((err, req, res, next) => { console.error('[error]', req.method, req.path, err && err.stack || err); res.status(500).send(page('Error', '<h1>Something went wrong</h1>')); });
   return app;
 }
 
