@@ -19,6 +19,51 @@ const APP_VERSION = '1.0.0';
 const NAME = process.env.APP_NAME || 'Wine Auction Search';
 const PROD = process.env.NODE_ENV === 'production';
 
+// ── Word document for "Invite a list" ───────────────────────────────────────
+// A .docx is a zip of a few XML files; built here so no extra package is needed.
+const SERVER_VERSION = '2026-12-08 invite-list-v1';
+const CRC = Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const crc32 = b => { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zip(files) {
+  const parts = [], dir = []; let at = 0;
+  for (const [name, text] of files) {
+    const n = Buffer.from(name), d = Buffer.from(text, 'utf8'), crc = crc32(d);
+    const h = Buffer.alloc(30); h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt16LE(0x21, 12); h.writeUInt32LE(crc, 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x21, 14); c.writeUInt32LE(crc, 16); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(d.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(h, n, d); dir.push(c, n); at += 30 + n.length + d.length;
+  }
+  const cd = Buffer.concat(dir), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+const xml = s => String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+function invitationDocx(title, intro, people) {
+  const links = [];
+  const run = (t, extra) => `<w:r><w:rPr>${extra || ''}</w:rPr><w:t xml:space="preserve">${xml(t)}</w:t></w:r>`;
+  const para = (inner, after) => `<w:p><w:pPr><w:spacing w:after="${after == null ? 120 : after}"/></w:pPr>${inner}</w:p>`;
+  const body = [para(run(title, '<w:b/><w:sz w:val="32"/>')), ...intro.map(t => para(run(t)))];
+  for (const p of people) {
+    if (p.name) body.push(para(run(p.name, '<w:b/>'), 0));
+    body.push(para(run(p.email, p.name ? '' : '<w:b/>'), 0));
+    if (p.url) { links.push(p.url); body.push(para(`<w:hyperlink r:id="rId${links.length}">${run(p.url, '<w:color w:val="0563C1"/><w:u w:val="single"/>')}</w:hyperlink>`, 240)); }
+    else body.push(para(run(p.note, '<w:i/>'), 240));
+  }
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  return zip([
+    ['[Content_Types].xml', head + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ['word/_rels/document.xml.rels', `${head}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${links.map((u, i) => `<Relationship Id="rId${i + 1}" Type="${rel}/hyperlink" Target="${xml(u)}" TargetMode="External"/>`).join('')}</Relationships>`],
+    ['word/document.xml', `${head}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${rel}"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="567" w:footer="567" w:gutter="0"/></w:sectPr></w:body></w:document>`]
+  ]);
+}
+// Takes "Name <a@b.com>, c@d.com" or one per line
+function parseList(text) {
+  const out = new Map(), re = /(?:"?([^<>,;\n"]*?)"?\s*<\s*([^<>\s,;]+@[^<>\s,;]+\.[^<>\s,;]+)\s*>)|([^<>\s,;]+@[^<>\s,;]+\.[^<>\s,;]+)/g;
+  let m; while ((m = re.exec(String(text || '')))) { const email = (m[2] || m[3]).toLowerCase(); if (!out.has(email)) out.set(email, {email, name: (m[1] || '').trim()}); }
+  return [...out.values()];
+}
+
 // What app file is this deployment serving? Printed in the deploy log and shown on the admin page.
 function appInfo() {
   try {
@@ -181,11 +226,13 @@ function makeApp(pool) {
     res.send(page('Admin', `<h1>Admin</h1><div class="sub"><a href="/">Open the app</a></div>${flash ? `<div class="ok">${flash}</div>` : ''}
       <h2>Invite someone</h2><form method="post" action="/admin/invite"><label>Email</label><input type="email" name="email" required><button>Create invitation link</button></form>
       <p class="muted">You send the link yourself. It works once and expires in 7 days.</p>
+      <h2>Invite a list</h2><form method="post" action="/admin/invite-list"><label>Email addresses (commas or one per line; "Name &lt;email&gt;" is fine)</label><textarea name="list" rows="6" style="width:100%;box-sizing:border-box;background:#14120e;color:#e8e2d0;border:1px solid #2c281f;padding:10px;font:inherit" required></textarea><button>Create invitations (Word document)</button></form>
+      <p class="muted">Downloads a Word file with each person's link. People who already have a password are listed without one. Anyone still pending gets a new link, which cancels their earlier one. Reload this page afterwards to update the list below.</p>
       <h2>People</h2><table><tr><th>Email</th><th>Role</th><th>Status</th><th>Terms</th><th>Last sign-in</th><th>Catalogues loaded</th><th></th></tr>
       ${users.map(u => `<tr><td>${esc(u.email)}</td><td>${u.role}</td><td>${statusOf(u)}</td><td>${u.terms_at ? fmt(u.terms_at) : '—'}</td><td>${fmt(u.last_login)}</td><td>${u.loads}</td><td>
         ${u.id === req.user.id ? '' : `<form class="inl" method="post" action="/admin/status"><input type="hidden" name="id" value="${u.id}"><input type="hidden" name="to" value="${u.status === 'active' ? 'disabled' : 'active'}"><button class="sec">${u.status === 'active' ? 'Disable' : 'Enable'}</button></form>
         <form class="inl" method="post" action="/admin/invite"><input type="hidden" name="email" value="${esc(u.email)}"><button class="sec">New link</button></form>`}</td></tr>`).join('')}</table>
-      <h2>Deployment</h2><p class="muted">App file: <b>${esc(appInfo().version)}</b> · ${appInfo().bytes.toLocaleString()} bytes · fingerprint ${esc(appInfo().sha)} · server started ${fmt(STARTED)} · terms ${esc(TERMS_VERSION)}</p>
+      <h2>Deployment</h2><p class="muted">App file: <b>${esc(appInfo().version)}</b> · ${appInfo().bytes.toLocaleString()} bytes · fingerprint ${esc(appInfo().sha)} · server started ${fmt(STARTED)} · terms ${esc(TERMS_VERSION)} · server file ${esc(SERVER_VERSION)}</p>
       <h2>Recent activity</h2><table><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr>
       ${ev.map(e => `<tr><td>${fmt(e.at)}</td><td>${esc(e.email || '—')}</td><td>${esc(e.kind)}</td><td>${esc(typeof e.detail === 'string' ? e.detail : JSON.stringify(e.detail))}</td></tr>`).join('')}</table>`, true));
   });
@@ -204,6 +251,28 @@ function makeApp(pool) {
     const mail = `Hello,\n\nYou are invited to use ${NAME}.\n\n1. Open this link and choose a password (10 characters or more). The link works once and expires in 7 days:\n${url}\n\n2. Then sign in at ${base} with this email address and your password.\n\n${INVITE_TAIL || `The first time you sign in you will be asked to read and accept our terms of use. This tool works with catalogues from an auction house that has strict rules about the use of its content, and we want to make sure we respect all of them. Please read the terms carefully; you cannot use the tool until you accept them.\n\nYou will need to download your own catalogues from the auction house and drag them onto the page. Nothing from the catalogues is sent to or stored on the server.`}\n`;
     req.session.flash = `Invitation created for ${esc(email)}. <a class="btn" style="margin:8px 0" href="mailto:${esc(encodeURIComponent(email))}?subject=${esc(encodeURIComponent(subject))}&body=${esc(encodeURIComponent(mail))}">Email the invitation</a><br>Or copy the link (shown once): ${esc(url)}`;
     res.redirect('/admin');
+  });
+  app.post('/admin/invite-list', sameOrigin, needLogin, needTerms, needAdmin, async (req, res) => {
+    const list = parseList(req.body.list).slice(0, 100);
+    if (!list.length) { req.session.flash = 'No email addresses found in that list.'; return res.redirect('/admin'); }
+    const base = process.env.PUBLIC_URL || (req.protocol + '://' + req.get('host'));
+    for (const p of list) {
+      const ex = (await q('select id, pw_hash, status from users where email=$1', [p.email]))[0];
+      if (ex && (ex.pw_hash || ex.status !== 'active')) { p.note = ex.status !== 'active' ? 'Disabled. No link created.' : 'Already registered. No link created.'; continue; }
+      const tok = crypto.randomBytes(24).toString('base64url');
+      const h = crypto.createHash('sha256').update(tok).digest('hex');
+      if (ex) await q("update users set invite_hash=$1, invite_expires=now()+interval '7 days', invited_at=now() where id=$2", [h, ex.id]);
+      else await q("insert into users (email, role, status, invite_hash, invite_expires, invited_at) values ($1,'user','active',$2, now()+interval '7 days', now())", [p.email, h]);
+      await log(req.user.id, 'invited', {email: p.email});
+      p.url = base + '/invite/' + tok;
+    }
+    const day = new Date(Date.now() + 7 * 864e5).toLocaleDateString('en-AU', {timeZone: 'Australia/Melbourne', day: 'numeric', month: 'long', year: 'numeric'});
+    const doc = invitationDocx(`${NAME}: invitations`, [
+      `Each link works once and expires on ${day}. The person opens it, chooses a password of 10 characters or more, then signs in at ${base} with their email address.`,
+      'Send each person only their own link, and delete this document once they are sent.'], list);
+    res.set({'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename="Invitations - ${NAME.replace(/[^A-Za-z0-9 _-]/g, '')}.docx"`, 'Cache-Control': 'no-store'});
+    res.send(doc);
   });
   app.post('/admin/status', sameOrigin, needLogin, needTerms, needAdmin, async (req, res) => {
     const id = +req.body.id, to = req.body.to === 'disabled' ? 'disabled' : 'active';
@@ -244,5 +313,5 @@ module.exports = {makeApp, migrate};
 if (require.main === module) {
   const {Pool} = require('pg');
   const pool = new Pool({connectionString: process.env.DATABASE_URL, options: SCHEMA !== 'public' ? `-c search_path=${SCHEMA},public` : undefined, ssl: /railway\.internal|localhost/.test(process.env.DATABASE_URL || '') ? false : {rejectUnauthorized: false}});
-  migrate(pool).then(() => makeApp(pool).listen(process.env.PORT || 3000, () => { const i = appInfo(); console.log(`[deploy] app/index.html version="${i.version}" bytes=${i.bytes} fingerprint=${i.sha} schema=${SCHEMA} started=${STARTED.toISOString()}`); console.log('listening'); })).catch(e => { console.error(e); process.exit(1); });
+  migrate(pool).then(() => makeApp(pool).listen(process.env.PORT || 3000, () => { const i = appInfo(); console.log(`[deploy] app/index.html version="${i.version}" bytes=${i.bytes} fingerprint=${i.sha} schema=${SCHEMA} server="${SERVER_VERSION}" started=${STARTED.toISOString()}`); console.log('listening'); })).catch(e => { console.error(e); process.exit(1); });
 }
