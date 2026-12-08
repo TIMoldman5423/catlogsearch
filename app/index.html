@@ -832,7 +832,7 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     <!-- Start screen: one sentence and a place to drop the PDF -->
     <div id="startScreen">
       <div class="drop-zone" id="dropZone">
-        <div class="start-text">To search an auction, first download its catalogue (PDF) from the auction website, then drag the file onto this page. A monthly MW data file (.mwdata) made by the MW search app can be dragged here too.</div>
+        <div class="start-text">To search an auction, first download its catalogue (PDF) from the auction website, then drag the file onto this page. An MW catalogue printed to PDF can be added the same way.</div>
         <div class="start-sub">or click here to choose the file</div>
         <input type="file" class="drop-input" id="pdfInput2" accept=".pdf,application/pdf,.mwdata" multiple>
       </div>
@@ -953,8 +953,8 @@ body.dragging #startScreen .drop-zone, body.dragging #searchUI { outline: 1px da
     </div>
     <div class="help-section" id="ht-help">
       <div class="hs-title">How it works</div>
-      <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. You can also add a monthly MW data file (.mwdata) made by the MW search app, and it is listed as another catalogue. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
-      <div class="hs-p" style="opacity:.6">Version 2026-12-07 print-v8</div>
+      <div class="hs-p">Download the catalogue PDF for an auction from the auction website yourself, then drag it onto this page. You can also add an MW month: open its catalogue on the MW website, print it to PDF (in Safari: File, Print, then PDF, Save as PDF) and drag that file here. It is listed as another catalogue. MW's standard sizes are shown with the same names as other catalogues (750ml shows as Bottle). MW's PDF does not say how many bottles a condition code applies to. The page reads the file on your computer. It does not connect to any auction website and nothing is sent anywhere.</div>
+      <div class="hs-p" style="opacity:.6">Version 2026-12-08 print-v10</div>
       <div class="hs-title">Important: choose the same auctions on the website</div>
       <div class="hs-p">For every catalogue you download and add here, you must also select that same auction in the auction website's own auction filter. Lot numbers restart in each auction, so a list copied from this page only matches the lots on the website when that auction is the one selected there.</div>
       <div class="hs-title">Searching</div>
@@ -1124,6 +1124,7 @@ function parseCatalogue(pages) {
 async function readPdf(file) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const doc = await pdfjsLib.getDocument({data: buf}).promise;
+  if (await isMwPdf(doc)) return readMwPdf(doc, file);
   const pages = [];
   for (let p = 1; p <= doc.numPages; p++) {
     const tc = await (await doc.getPage(p)).getTextContent();
@@ -1173,10 +1174,131 @@ function mwCloseText(iso) {
   if (m[4] != null && (+m[4] || +m[5])) { const h = +m[4]; t += ', ' + (h % 12 || 12) + ':' + m[5] + (h < 12 ? 'am' : 'pm'); }
   return t;
 }
-// A monthly MW data file (.mwdata, made by the MW search app) becomes one more catalogue
+// ══ MW CATALOGUE PDF ═════════════════════════════════════════════════════════
+// Same reader as the MW search app, kept apart so its names cannot clash with ours
+const MW = (() => {
+// Reads MW's catalogue PDF into rows: {lot, text, vintage, qty, uom, codes, price_num, section, items}
+async function readCataloguePdf(doc, onPage) {
+  const out = []; let section = '', cur = null, rec = null, title = '', closes = '';
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    const items = (await page.getTextContent()).items.filter(i => i.str.trim())
+      .map(i => ({x: i.transform[4], y: i.transform[5], size: Math.abs(i.transform[0]), w: i.width, s: i.str}));
+    if (n === 1) {
+      // Join split words back together before looking for the auction name and closing time
+      let all = '', prev = null;
+      for (const i of items) { all += (prev && Math.abs(prev.y - i.y) < 3 && i.x - prev.x - prev.w <= 1 ? '' : ' ') + i.s; prev = i; }
+      const t = /(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d\d)\s+Auction/.exec(all);
+      if (t) title = t[1] + ' ' + t[2];
+      const c = /Closes:\s*\w+\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s*(\d{1,2}):(\d\d)/.exec(all);
+      if (t && c) {
+        const M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+        const m = M.indexOf(c[1]), y = +t[2] + (m < M.indexOf(t[1]) ? 1 : 0), p = v => String(v).padStart(2, '0');
+        closes = `${y}-${p(m + 1)}-${p(c[2])}T${p(c[3])}:${c[4]}`;
+      }
+    }
+    if (onPage) onPage(n, doc.numPages);
+    const head = items.find(i => i.s.startsWith('Winery'));
+    if (!head) continue;   // front pages: highlights and definitions
+    const lines = [];
+    // Positions are measured against the column headings, so a rescaled print still lines up
+    const est = items.find(i => i.s.startsWith('Est') && Math.abs(i.y - head.y) < 3);
+    const k = est ? (est.x - head.x) / 417.6 : 1;
+    items.filter(i => i.y < head.y - 3 && i.y > 45 * k).sort((a, b) => b.y - a.y || a.x - b.x).forEach(i => {
+      const l = lines[lines.length - 1];
+      if (l && Math.abs(l.y - i.y) < 3) l.items.push(i); else lines.push({y: i.y, items: [i]});
+    });
+    for (const line of lines) {
+      line.items.sort((a, b) => a.x - b.x);
+      if (line.items[0].size > 10 * k) { section = line.items.map(i => i.s).join(' ').replace(/\s+/g, ' ').trim(); rec = null; continue; }
+      const col = ['', '', '', '', '', '', '', '']; const end = [];
+      for (const i of line.items) {
+        const x = 82.9 + (i.x - head.x) / k;
+        const c = x < 75 ? 0 : x < 258 ? 1 : x < 300 ? 2 : x < 338 ? 3 : x < 378 ? 4 : x < 440 ? 5 : x < 492 ? 6 : 7;
+        // The PDF splits words ("V" + "ineyard"), so only add a space where there is a real gap
+        col[c] += (col[c] && i.x - end[c] > k ? ' ' : '') + i.s; end[c] = i.x + i.w;
+      }
+      const [lotTxt, text, vintage, qty, uom, att, com, price] = col.map(s => s.replace(/\s+/g, ' ').trim());
+      // A long run of condition codes can spill left into the size column
+      const [size, ...spill] = uom.split(' ');
+      if (/^\d+/.test(qty)) {
+        const num = parseInt(lotTxt.replace(/[^\d]/g, ''), 10);
+        rec = {text, vintage, qty: parseInt(qty, 10), uom: size || '', codes: [...spill, att, com].join(' ').replace(/\s+/g, ' ').trim()};
+        if (num) {
+          cur = Object.assign(rec, {lot: num, section, price_num: parseFloat(price.replace(/[^\d.]/g, '')) || 0, items: []});
+          out.push(cur);
+        } else if (cur) cur.items.push(rec);
+      } else if (rec) {
+        if (text) rec.text = (/\w-$/.test(rec.text) ? rec.text + text : (rec.text + ' ' + text).trim());
+        if (att || com) rec.codes = (rec.codes + ' ' + att + ' ' + com).replace(/\s+/g, ' ').trim();
+        if (uom) rec.uom = (rec.uom + ' ' + uom).trim();
+      }
+    }
+  }
+  return {title, closes, rows: out};
+}
+
+const REGIONS = {"Abruzzo":"Italy","Adelaide Hills":"Australia","Adelaide Plains":"Australia","Alicante":"Spain","Almansa":"Spain","Aloxe-Corton":"France","Alsace":"France","Alto-Adige":"Italy","Anderson Valley":"USA","Anjou":"France","Ardeche":"France","Armagnac":"France","Auckland Area":"New Zealand","Australia":"","Austria":"","Auxey-Duresses":"France","Baden":"Germany","Ballarat":"Australia","Barbados":"","Barossa Valley":"Australia","Barsac":"France","Beaujolais":"France","Beaune":"France","Beechworth":"Australia","Bellarine Peninsula":"Australia","Bendigo District":"Australia","Bierzo":"Spain","Bordeaux":"France","Bourgogne":"France","Burgenland":"Austria","Cadillac":"France","Cadiz":"Spain","Cahors":"France","Cairanne":"France","California":"USA","Campania":"Italy","Campo de Borja":"Spain","Canada":"","Canary Islands":"Spain","Canberra District":"Australia","Canterbury":"New Zealand","Castilla y Leon":"Spain","Castilla-La Mancha":"Spain","Castillon Cotes de Bordeaux":"France","Catalunya":"Spain","Central Coast":"USA","Central Otago":"New Zealand","Central Victoria":"Australia","Chablis":"France","Chambolle-Musigny":"France","Champagne":"France","Chassagne-Montrachet":"France","Chateauneuf-du-Pape":"France","China":"","Chorey-les-Beaune":"France","Clare Valley":"Australia","Coal River Valley":"Australia","Cognac":"France","Collines-Rhodaniennes":"France","Condrieu":"France","Coonawarra":"Australia","Corbieres":"France","Cornas":"France","Corsica":"France","Corton":"France","Cote de Beaune":"France","Cote de Nuits":"France","Cote-Rotie":"France","Cotes de Blaye":"France","Cotes de Bordeaux":"France","Cotes-du-Rhone":"France","Crozes-Hermitage":"France","Czech Republic":"","Dao":"Portugal","Denmark":"Australia","Dominican Republic":"","Douro":"Portugal","Eden Valley":"Australia","Emilia-Romagna":"Italy","England":"","Entre-deux-Mers":"France","Finland":"","Fixin":"France","Flagey-Echezeaux":"France","France":"","Franken":"Germany","Frankland River":"Australia","Franschhoek Valley":"South Africa","Friuli-Venezia Giulia":"Italy","Geelong":"Australia","Germany":"","Gevrey-Chambertin":"France","Gigondas":"France","Gippsland":"Australia","Givry":"France","Glenrowan":"Australia","Grampians":"Australia","Graves":"France","Great Southern":"Australia","Great Western":"Australia","Haut-Medoc":"France","Hawke's Bay":"New Zealand","Heathcote":"Australia","Henty":"Australia","Hermitage":"France","Highlands":"Scotland","Hilltops":"Australia","Holland":"","Hunter Valley":"Australia","Ireland":"","Isle of Mull":"Scotland","Italy":"","Jamaica":"Australia","Japan":"","Jerez":"Spain","Jura":"France","Jura-Arbois":"France","Kamptal":"Austria","Kentucky":"USA","King Valley":"Australia","Kremstal":"Austria","Ladoix":"France","Langhorne Creek":"Australia","Languedoc-Roussillon":"France","Loire Valley":"France","Lombardy":"Italy","Macedon":"Australia","Maconnais":"France","Madrid":"Spain","Malaga":"Spain","Mallorca":"Spain","Maranges":"France","Marche":"Italy","Margaret River":"Australia","Margaux":"France","Marlborough":"New Zealand","Martinborough":"New Zealand","McLaren Vale":"Australia","Medoc":"France","Mendoza":"Argentina","Mercurey":"France","Meursault":"France","Montagne-Saint-Emilion":"France","Montagny":"France","Monterrei":"Spain","Monthelie":"France","Montsant":"Spain","Morey-Saint-Denis":"France","Mornington Peninsula":"Australia","Mosel-Saar-Ruwer":"Germany","Moulis-en-Medoc":"France","Mount Barker":"Australia","Mount Gambier":"Australia","Mount Veeder":"USA","Multi Regional Blend":"Australia","Murray Darling":"Australia","Nagambie":"Australia","Nahe":"Germany","Napa Valley":"USA","New South Wales":"Australia","New Zealand":"","North East Victoria":"Australia","Nuits-Saint-Georges":"France","Paarl":"South Africa","Padthaway":"Australia","Pauillac":"France","Pays d'Herault":"France","Pernand-Vergelesses":"France","Pessac-Leognan":"France","Pfalz":"Germany","Piedmont":"Italy","Poland":"","Pomerol":"France","Pommard":"France","Porto":"Portugal","Portugal":"","Priorat":"Spain","Provence":"France","Puligny-Montrachet":"France","Pyrenees":"Australia","Rheingau":"Germany","Rheinhessen":"Germany","Rias Baixas":"Spain","Ribera del Duero":"Spain","Rioja":"Spain","Riverina":"Australia","Riverland":"Australia","Rully":"France","Rutherglen":"Australia","Saint-Aubin":"France","Saint-Emilion":"France","Saint-Estephe":"France","Saint-Joseph":"France","Saint-Julien":"France","Saint-Peray":"France","Saint-Romain":"France","Sancerre":"France","Santa Cruz Mountains":"USA","Santenay":"France","Saumur-Champigny":"France","Sauternes":"France","Savigny-les-Beaune":"France","Savoie":"France","Scotland":"","Serra da Estrela":"Portugal","Sicily":"Italy","Sierra de Gredos":"Spain","Somontano":"Spain","Sonoma Coast":"USA","Sonoma County":"USA","South Australia":"Australia","South Eastern Australia":"Australia","Southern Fleurieu":"Australia","Spain":"","Stellenbosch":"South Africa","Strathbogie Ranges":"Australia","Sunbury":"Australia","Swartland":"South Africa","Tamar Valley":"Australia","Tasmania":"Australia","Tokaj-Hegyalja":"Hungary","Toro":"Spain","Trinidad":"","Tuscany":"Italy","USA":"","Ukraine":"","Valdeorras":"Spain","Valpolicella":"Italy","Valtellina":"Italy","Vaucluse":"France","Veneto":"Italy","Victoria":"Australia","Volnay":"France","Vosne-Romanee":"France","Vougeot":"France","Vouvray":"France","Wachau":"Austria","Waiheke Island":"New Zealand","Waipara":"New Zealand","Walker Bay":"South Africa","Washington State":"USA","Watervale":"Australia","Western Australia":"Australia","Willamette Valley":"USA","Wrattonbully":"Australia","Yarra Valley":"Australia","Yecla":"Spain"};
+const VARIETIES = ["Accessories","Aglianico","Albarino","Altesse","American Whiskey","Armagnac","Arneis","Australian Whisky","Barbera","Blaufrankisch","Bourbon Whiskey","Brandy","Cabernet Blend","Cabernet Franc","Cabernet Merlot","Cabernet Sauvignon","Cabernet Shiraz","Callet","Carignan","Carricante","Champagne","Chardonnay","Chenin Blanc","Cinsault","Cognac","Dessert Wine","Dolcetto","Durif","Falanghina","Fiano","Fortified","Freisa","Furmint","Gamay","Garganega","Gewurztraminer","Gin","Godello","Grenache","Grenache Blanc","Grenache Blend","Grillo","Gruner Veltliner","Jacquere","Japanese Whisky","Liqueur","Liqueur Port","Listan Negro","Madeira","Malbec","Malvasia","Marsanne Roussanne","Mencia","Merlot","Montepulciano","Moristel","Mourvedre","Muscat","Muscat Blanc","Nebbiolo","Negroamaro","Nerello Mascalese","Nero d'Avola","Palomino","Pecorino","Petit Verdot","Pinot Blanc","Pinot Grigio","Pinot Gris","Pinot Meunier","Pinot Noir","Poulsard","Red Blend","Red Bordeaux","Red Burgundy","Red Rhone","Refosco","Riesling","Rose","Roussanne","Rum","Sake","Sangiovese","Sangiovese Blend","Sauternes","Sauvignon Blanc","Sauvignon Blanc Semillon","Savagnin","Scotch Whisky","Semillon","Semillon Sauvignon Blanc","Shiraz","Shiraz Blend","Shiraz Cabernet","Shiraz Grenache","Shiraz Mourvedre","Shiraz Viognier","Silvaner","Sparkling Red","Sparkling Wine","Spirit","Tawny Port","Tempranillo","Tokay","Trebbiano","Trousseau","Vermentino","Vermouth","Vintage Port","Viognier","Vodka","Whisky","White Blend","White Bordeaux","White Burgundy","White Rhone","Zibibbo","Zweigelt"];
+const UOM = {B:'750ml', MAG:'Magnum (1.5L)', 375:'Half Bottle (375ml)', 'PB-B':'750ml in Presentation Box', 'PB-M':'1.5L in Presentation Box', '1L':'1 Litre', DM:'Double Magnum (3L)', IMP:'Imperial (6L)', UNIT:'Unit', '150ml':'150ml'};
+const sizeName = u => UOM[u] || (/^\d+$/.test(u) ? u + 'ml' : u);
+// MW's PDF garbles some accented letters ("Ã©" for "é"); put them back
+function fixAccents(t) {
+  const W = {'€':128,'‚':130,'ƒ':131,'„':132,'…':133,'†':134,'‡':135,'ˆ':136,'‰':137,'Š':138,'‹':139,'Œ':140,'Ž':142,'‘':145,'’':146,'“':147,'”':148,'•':149,'–':150,'—':151,'˜':152,'™':153,'š':154,'›':155,'œ':156,'ž':158,'Ÿ':159};
+  t = t.replace(/â€[¦˜™œ\u009d“”¢]/g, m => ({'¦':'…','˜':'‘','™':'’','œ':'“','\u009d':'”','“':'–','”':'—','¢':'•'})[m[2]]);
+  return t.replace(/[ÂÃ][\u0080-\u00bf€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g, m =>
+    new TextDecoder().decode(new Uint8Array([m.charCodeAt(0), W[m[1]] || m.charCodeAt(1)])));
+}
+const longestFirst = a => a.slice().sort((x, y) => y.length - x.length);
+const REGION_LIST = longestFirst(Object.keys(REGIONS)), VARIETY_LIST = longestFirst(VARIETIES);
+// "Winery Wine Variety Region" -> name, variety, region
+function splitWine(t) {
+  t = fixAccents(t).replace(/\s+/g, ' ').trim();
+  const geo = REGION_LIST.find(r => t.endsWith(' ' + r)) || '';
+  if (geo) t = t.slice(0, -geo.length - 1);
+  const variety = VARIETY_LIST.find(v => t.endsWith(' ' + v)) || '';
+  if (variety) t = t.slice(0, -variety.length - 1);
+  return {name: t, variety, geo};
+}
+function pdfLot(r) {
+  const o = {lot:r.lot, qty:r.qty, section:r.section || 'Other', conditions:r.codes, price_num:r.price_num,
+    price: r.price_num ? '$' + r.price_num.toLocaleString('en-AU', {minimumFractionDigits: r.price_num % 1 ? 2 : 0, maximumFractionDigits: 2}) : ''};
+  if (/^mixed lot/i.test(r.text)) {
+    const inside = r.items.map(i => `${i.qty}x ${splitWine(i.text).name} ${i.vintage || 'NV'}`);
+    return Object.assign(o, {name:'Mixed Lot', geo_region:r.text.replace(/^mixed lot\s*/i, ''), region:'Contains: ' + inside.join('; '),
+      vintage:'NV', format:sizeName((r.items[0] || {}).uom || '')});
+  }
+  const w = splitWine(r.text);
+  return Object.assign(o, {name:w.name, geo_region:w.geo, region:[w.variety, w.geo, REGIONS[w.geo]].filter(Boolean).join(', '),
+    vintage:/^[1-9]\d*$/.test(r.vintage) ? r.vintage : 'NV', format:sizeName(r.uom)});
+}
+return {readCataloguePdf, pdfLot};
+})();
+// MW's lot pages carry these column headings
+async function isMwPdf(doc) {
+  for (let p = 1; p <= Math.min(doc.numPages, 6); p++) {
+    const t = (await (await doc.getPage(p)).getTextContent()).items.map(i => i.str).join('').replace(/\s+/g, '');
+    if (t.includes('Winery,Wine,Variety') && t.includes('Estperbottle')) return true;
+  }
+  return false;
+}
+async function readMwPdf(doc, file) {
+  const r = await MW.readCataloguePdf(doc, (n, of) => { if (n % 10 === 1) toast(`Reading the MW catalogue… page ${n} of ${of}. Keep this tab open.`); });
+  if (!r.rows.length) throw new Error('no lots found in this MW catalogue.');
+  const name = (r.title || file.name.replace(/\.pdf$/i, '')) + ' auction';
+  const a = mwCatalogue({meta: {name, closes: r.closes}, lots: r.rows.map(MW.pdfLot)});
+  a.missing = Math.max(...a.lots.map(l => l.lot)) - new Set(a.lots.map(l => l.lot)).size;
+  return a;
+}
+// A monthly MW data file (.mwdata, made by the earlier MW bookmark) becomes one more catalogue
 async function readMwData(file) {
-  const d = JSON.parse(await file.text());
-  if (!d || d.v !== 3 || !d.meta || !Array.isArray(d.lots) || !d.lots.length) throw new Error('this is not an MW data file.');
+  return mwCatalogue(JSON.parse(await file.text()), true);
+}
+// MW's names for standard sizes, changed to the ones used by the other catalogues so they filter and group together
+const MW_SIZES = {'750ml': 'Bottle', '750ml in Presentation Box': 'Bottle', 'Half Bottle (375ml)': 'Half Bottle', 'Magnum (1.5L)': 'Magnum',
+  '1.5L in Presentation Box': 'Magnum', 'Double Magnum (3L)': 'Double Magnum', 'Imperial (6L)': 'Imperial'};
+function mwCatalogue(d, fromFile) {
+  if (!d || (fromFile && d.v !== 3) || !d.meta || !Array.isArray(d.lots) || !d.lots.length) throw new Error('this is not an MW data file.');
   const s = x => (typeof x === 'string' ? x : x == null ? '' : String(x));
   const lots = d.lots.map(l => {
     const desc = s(l.region), mixed = /^Contains:/.test(desc);
@@ -1184,14 +1306,14 @@ async function readMwData(file) {
     const country = mixed ? 'Mixed' : (MW_COUNTRIES.find(c => c.toLowerCase() === last.toLowerCase()) || 'Other');
     const p = Number(l.price_num) || null;
     return {lot: Number(l.lot), name: s(l.name).trim(), region: mixed ? '' : s(l.geo_region), geo: country, country, section: s(l.section) || 'Other',
-      vintage: s(l.vintage) || 'NV', qty: Number(l.qty) || 1, format: s(l.format) || 'Bottle', cls: '', price: s(l.price), lo: p, hi: p, mid: p,
-      notes: [mixed ? desc : '', s(l.conditions)].filter(Boolean).join('. '), nogst: false};
+      vintage: s(l.vintage) || 'NV', qty: Number(l.qty) || 1, format: MW_SIZES[s(l.format)] || s(l.format) || 'Bottle', cls: '', price: s(l.price), lo: p, hi: p, mid: p,
+      notes: [mixed ? desc : '', s(l.conditions), /Presentation Box/.test(s(l.format)) ? 'Presentation box' : ''].filter(Boolean).join('. '), nogst: false};
   }).filter(l => Number.isFinite(l.lot)).sort((a, b) => a.lot - b.lot);
-  return {name: s(d.meta.name) || 'MW auction', code: 'MW-' + (s(d.meta.auctionId) || s(d.meta.name)), closes: mwCloseText(s(d.meta.closes)), premium: '', totals: lots.length, lots};
+  return {mw: true, name: s(d.meta.name) || 'MW auction', code: 'MW-' + (s(d.meta.auctionId) || s(d.meta.name)), closes: mwCloseText(s(d.meta.closes)), premium: '', totals: lots.length, lots};
 }
 async function addFiles(files) {
   const list = [...files].filter(f => /\.(pdf|mwdata)$/i.test(f.name) || f.type === 'application/pdf');
-  if (!list.length) { toast('That is not a catalogue file. Drag the catalogue PDF you downloaded, or an MW data file (.mwdata).', true); return; }
+  if (!list.length) { toast('That is not a catalogue file. Drag the catalogue PDF you downloaded or printed.', true); return; }
   for (const f of list) {
     try {
       const a = /\.mwdata$/i.test(f.name) ? await readMwData(f) : await readPdf(f);
@@ -1200,12 +1322,14 @@ async function addFiles(files) {
       if (!a.name) a.name = a.code;
       const seen = new Set(), dups = a.lots.filter(l => seen.size === (seen.add(l.lot), seen.size)).length;
       a.loaded = new Date().toISOString();
-      const i = AUCS.findIndex(x => x.code === a.code);
+      // The same MW month loaded again replaces itself and keeps its bid list
+      const i = AUCS.findIndex(x => x.code === a.code || (a.mw && /^MW-/.test(x.code) && x.name === a.name));
+      if (i >= 0) a.code = AUCS[i].code;
       if (i >= 0) AUCS[i] = a; else AUCS.push(a);
-      const ok = a.totals === a.lots.length && !dups;
+      const ok = a.mw ? !dups && !(a.missing > 50) : a.totals === a.lots.length && !dups;
       const saved = await saveStore();
       track('catalogue_loaded', {code: a.code, lots: a.lots.length, matched: ok});
-      toast(`${a.name}: read ${a.lots.length} lots` + (ok ? ', matching the catalogue totals.' : `. The catalogue states ${a.totals} in its totals${dups ? ' and some lot numbers repeat' : ''}, so check the list.`)
+      toast(`${a.name}: read ${a.lots.length} lots` + (ok ? (a.mw ? '.' : ', matching the catalogue totals.') : a.mw ? `. ${a.missing} lot numbers are missing${dups ? ' and some repeat' : ''}, so check you added the whole catalogue.` : `. The catalogue states ${a.totals} in its totals${dups ? ' and some lot numbers repeat' : ''}, so check the list.`)
         + (saved ? '' : ' (Could not keep it in this browser. Add the file again next time.)'), !ok);
     } catch (e) { toast(`Could not read ${f.name}: ${e.message}`, true); }
   }
